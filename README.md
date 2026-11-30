@@ -154,6 +154,11 @@ Your health data belongs to you alone: follow these steps exactly, and
 neither your data nor your credentials ever need to leave your own
 accounts.
 
+**Handing this to an AI assistant?** Point it at
+[`AI_INSTALL.md`](AI_INSTALL.md) — a step-by-step runbook written for the
+assistant (Claude, Muse, or similar), including how to create the Oura
+developer account and register the API application.
+
 **What you need**
 
 - Your own Muse account, your own Oura Ring and Oura account.
@@ -325,6 +330,10 @@ python3 generate_report.py \
 
 你也可以把這份報告安裝成自己 Muse 帳號裡的私人 App。請務必照以下
 步驟進行，你的健康資料與憑證不需要離開你自己的帳號：
+
+**要交給 AI 助理（Claude、Muse 等）安裝？** 請它先讀
+[`AI_INSTALL.md`](AI_INSTALL.md)——那是寫給助理看的逐步手冊，包含如何
+建立 Oura 開發者帳號與註冊 API 應用程式。
 
 1. **註冊你自己的 Oura API 應用程式**：到
    https://cloud.ouraring.com/oauth/applications 建立，redirect URI
