@@ -28,6 +28,16 @@ else, do yourself.
   tell them to rotate it and use secure entry instead.
 - **Each user registers their own Oura developer application.** Never
   reuse someone else's client ID/secret, and never share the user's.
+- **No third-party aggregators.** Do not route the user's Oura data
+  through a hosted middleman service — for example AthleteData, freddy,
+  or any hosted MCP connector that signs the user in through *its own*
+  Oura app and stores/serves their health data from its servers. That
+  trades away the privacy this project is built on (and usually adds a
+  subscription fee). The connection must be **direct**: the user's own
+  application against `api.ouraring.com`, or a self-hosted MCP server on
+  the user's own machine using their own application (Phase 4C). If your
+  environment cannot do that, say so and use the Phase 4B file-upload
+  path — never substitute an aggregator silently.
 - **This repo's copy of `app/server/src/seed-data.ts` is sample data with
   invented numbers.** A real user's seed lives only in their local app
   build — never in the repo.
@@ -107,7 +117,11 @@ identically.
 
 Claude cannot build the Muse app in `app/`, hold the user's Oura OAuth
 credentials, or call the Oura API — but Claude Artifacts can host the
-same report as a single self-contained page. Build that instead:
+same report as a single self-contained page. Build that instead.
+(Exception: if you are running in a persistent environment such as
+Claude Code, you *can* hold credentials and call the API — follow
+Phase 4C for the data connection and daily updates, and use this phase
+only for the display layer.)
 
 1. **Get the user's data as a file.** Ask the user to produce a snapshot
    payload JSON locally (Phases 3 and 5: `build_csvs.py`, then the
@@ -152,6 +166,59 @@ same report as a single self-contained page. Build that instead:
 5. **Verify before you finish:** the artifact renders, Summary opens by
    default, the Period dropdowns actually switch values, the Notes
    toggle switches languages, and no sample/placeholder numbers remain.
+
+## Phase 4C — Persistent Claude (e.g. Claude Code): direct read + daily update
+
+If you run in a persistent environment — Claude Code on the user's own
+machine, or a server the user controls — do not settle for file uploads
+or an aggregator. Read the data the direct way, the same way the
+reference Muse install does:
+
+**The read path**
+
+1. The user's **own** Oura developer application (Phase 1) and the
+   Phase 2 OAuth2 parameters — nothing else. No third-party account, no
+   middleman server, no aggregator subscription.
+2. Store the client secret and the OAuth refresh token in local secure
+   storage on the user's machine (OS keychain, or a secrets file outside
+   every repo with owner-only permissions). Never in the repo, never in
+   chat.
+3. Call `api.ouraring.com` directly — either with this repo's
+   `build_csvs.py`, or through a **self-hosted** Oura MCP server running
+   on the user's machine and configured with the user's own client
+   ID/secret. (An active Oura Membership is required for API access on
+   Gen3+ rings.)
+4. Keep a local archive folder of CSVs outside the repo. Pulls merge
+   into it by day (heart rate by timestamp); the archive only grows —
+   never truncate it, and never let a failed or empty pull overwrite
+   good data.
+
+**The daily update task**
+
+Create a scheduled task (Claude Code scheduled task, or the OS
+scheduler — cron / launchd / Task Scheduler) that runs **once a day at
+about 00:00 in the user's timezone** and does, quietly:
+
+1. Pull the last 60 days from the Oura API into a staging folder.
+2. Merge staging into the local archive (rule 4 above).
+3. Regenerate the HTML report from the archive.
+4. Rebuild the snapshot payload from the archive (14-day report
+   sections, resilience estimate, full-archive `dailySeries`,
+   `periodViews`, and the Traditional Chinese insight lines), and update
+   the deliverable: the local app/artifact data, or the embedded data of
+   the Phase 4B artifact at the user's next session if the artifact
+   lives in claude.ai where a background task cannot edit it.
+5. Verify the newest snapshot's generated label is today's date.
+6. On success, finish silently — the fresh report in the morning is the
+   result. If the connection fails (e.g. a 401), leave the existing
+   report and data untouched, retry at most once, and note the failure
+   briefly, with no health values.
+
+**Honest limit:** claude.ai chat and Artifacts alone cannot hold OAuth
+credentials or run background jobs. Daily automation needs the
+persistent environment above, on a machine that is on at the scheduled
+time. If that is unavailable, tell the user and fall back to Phase 4B
+manual refreshes — do not reach for a hosted aggregator to fake it.
 
 ## Phase 5 — Pull the user's data and create the first report
 
