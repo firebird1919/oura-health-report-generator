@@ -11,10 +11,10 @@ else, do yourself.
 1. **The HTML report generator** (`generate_report.py`) — plain Python.
    Works with any assistant on any machine.
 2. **The installable app** (the `app/` folder) — a Muse web app
-   (TypeScript Space). Building it requires Muse. If you are an assistant
-   without Muse app support (for example Claude), you can still complete
-   Phases 1–3 and the HTML path in Phase 5; tell the user the app build
-   itself needs Muse.
+   (TypeScript Space). Building it as-is requires Muse. If you are
+   **Claude**, follow **Phase 4B** instead: the same report can be
+   installed as a Claude Artifact. Other assistants without app support
+   can still complete Phases 1–3 and the HTML path in Phase 5.
 
 ## Ground rules (do not skip)
 
@@ -103,6 +103,56 @@ the `app/` folder exactly as shipped (name **Oura Health Report**, slug
 UI or restructure the code — every install should look and behave
 identically.
 
+## Phase 4B — If you are Claude: install as a Claude Artifact
+
+Claude cannot build the Muse app in `app/`, hold the user's Oura OAuth
+credentials, or call the Oura API — but Claude Artifacts can host the
+same report as a single self-contained page. Build that instead:
+
+1. **Get the user's data as a file.** Ask the user to produce a snapshot
+   payload JSON locally (Phases 3 and 5: `build_csvs.py`, then the
+   report/payload build) and upload that file — or upload the CSV folder
+   from an Oura Membership Hub export. Never ask the user to paste a
+   client secret or access token into the chat; Claude has nowhere safe
+   to keep one.
+2. **Shape the data.** The payload must match
+   `app/server/src/report-schema.ts`; the sample seed in
+   `app/server/src/seed-data.ts` shows the exact shape. If the user
+   uploaded CSVs, compute the same sections the generator computes
+   (14-day report sections, comparison, bands, charts, recommendations,
+   resilience estimate, `periodViews`, `dailySeries`) and tell the user
+   plainly, in your reply, that you computed them. The invented sample
+   numbers must never survive into the user's artifact.
+3. **Build one self-contained Artifact** (single HTML file; React and
+   Tailwind from CDN are fine) mirroring the app's UI:
+   - Tabs in order: **Summary → Resilience → Comparison → Trends →
+     Notes → Actions**, opening on Summary (score rings, vitals with
+     risk dots, Needs Attention, Stress & Recovery card, top-2 actions).
+   - **Period dropdowns** (Latest / All data / Week N) on Summary,
+     Comparison, Trends, and Resilience, driven by the payload's
+     `periodViews` and `resilience.dailySeries`.
+   - **Notes tab language toggle**: 繁體中文 / English.
+   - Embed the payload as a JavaScript constant in the artifact. Keep a
+     history strip so several dated snapshots can be embedded and
+     switched between.
+   - End the Actions tab with the full disclaimer text from
+     `DISCLAIMER.md`.
+4. **Privacy warnings you must give the user:**
+   - The artifact and everything uploaded to build it live in the user's
+     Claude account — unlike the Muse install, the data leaves the
+     user's own devices/accounts. If that matters to them, they should
+     use a personal (not shared or team) workspace, or choose the Muse
+     install or the local HTML report instead.
+   - **Never publish or share the artifact.** Claude Artifacts are
+     private until shared, and this one contains the user's health
+     report. Do not create a public link, and remind the user not to.
+   - There is **no live connection and no automatic refresh**: updating
+     means the user brings a new snapshot file and you edit the
+     artifact's embedded data.
+5. **Verify before you finish:** the artifact renders, Summary opens by
+   default, the Period dropdowns actually switch values, the Notes
+   toggle switches languages, and no sample/placeholder numbers remain.
+
 ## Phase 5 — Pull the user's data and create the first report
 
 1. Pull from the API into a **private folder outside the repo**:
@@ -176,3 +226,9 @@ identically.
 本文件與 [`app/INSTALL.md`](app/INSTALL.md) 完成。安全原則：你的健康
 資料只留在你自己的帳號與裝置上；repo 裡的 `seed-data.ts` 永遠只能是
 範例假資料；你的 CSV、報告與截圖絕不 commit 或 push 到任何地方。
+
+補充：如果你用的是 **Claude**，它無法建立 Muse 的 App，但可以照本
+文件的 **Phase 4B** 把同一份報告做成 Claude Artifact（資料內嵌在
+Artifact 裡、由你上傳快照檔案更新）。注意 Artifact 與上傳的檔案會存
+在你的 Claude 帳號中，且該 Artifact 含有你的健康報告，**切勿公開或
+分享連結**。
