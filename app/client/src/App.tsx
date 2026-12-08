@@ -8,12 +8,13 @@
 // the Summary, Comparison and Trends tabs each get a Period dropdown
 // (latest / all data / weekly periods) like the Resilience tab's.
 // Renders the newest stored snapshot by default and
-// lets past snapshots be browsed from the history strip. All report
+// lets past snapshots be browsed from a fixed-height history dial (scroll
+// back through daily snapshots without the list growing). All report
 // content comes from the snapshot payload (server data); nothing
 // person-specific is hard-coded here — the summary is derived from the
 // same payload fields the detail tabs render.
 
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
 CartesianGrid,
@@ -1850,6 +1851,303 @@ function TrendsTab({ payload }: { payload: Payload }) {
   );
 }
 
+/* ------------------------------ history dial ------------------------------ */
+
+// Daily sync keeps adding snapshots, so history is a fixed-height dial
+// instead of a growing list of chips: dates run oldest → latest, the
+// centered date is the one shown, and scrolling (or tapping a date, or the
+// Older/Newer buttons) moves through them. Only a window of dates around
+// the center is rendered, so the dial stays light however many daily
+// snapshots accumulate.
+const DIAL_ITEM_W = 84;
+const DIAL_RENDER_RADIUS = 14;
+
+const MONTHS = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+function dayParts(iso: string): { month: string; day: string; year: string } {
+  const [y = "", m = "", d = ""] = iso.split("-");
+  return {
+    month: MONTHS[Number(m) - 1] ?? m,
+    day: String(Number(d) || d),
+    year: y,
+  };
+}
+
+function HistoryDial({
+  snapshots,
+  selectedId,
+  onSelect,
+}: {
+  snapshots: SnapshotMeta[];
+  selectedId: number;
+  onSelect: (id: number) => void;
+}) {
+  // Server lists newest first; the dial reads chronologically so scrolling
+  // left goes back in time and the latest report sits at the right end.
+  const chrono = useMemo(() => [...snapshots].reverse(), [snapshots]);
+  const selectedIndex = Math.max(
+    0,
+    chrono.findIndex((s) => s.id === selectedId),
+  );
+  const [centeredIndex, setCenteredIndex] = useState(selectedIndex);
+  const safeCentered = Math.min(
+    Math.max(centeredIndex, 0),
+    Math.max(chrono.length - 1, 0),
+  );
+  const centered = chrono[safeCentered];
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const commitTimer = useRef<number | null>(null);
+  const centeredRef = useRef(safeCentered);
+  const chronoRef = useRef(chrono);
+  const selectedIdRef = useRef(selectedId);
+  const onSelectRef = useRef(onSelect);
+  const lastSyncedId = useRef<number | null>(null);
+
+  useEffect(() => {
+    chronoRef.current = chrono;
+    selectedIdRef.current = selectedId;
+    onSelectRef.current = onSelect;
+  }, [chrono, selectedId, onSelect]);
+
+  useEffect(
+    () => () => {
+      if (commitTimer.current != null) window.clearTimeout(commitTimer.current);
+    },
+    [],
+  );
+
+  const reducedMotion = () =>
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const scrollToIndex = (index: number, behavior: ScrollBehavior) => {
+    trackRef.current?.scrollTo({ left: index * DIAL_ITEM_W, behavior });
+  };
+
+  // Keep the dial centered on the selected report: on first render, when a
+  // newer daily snapshot becomes the selection, and when Older/Newer/Latest
+  // or a date tap changes it from outside the scroll itself. A selection
+  // that came from scrolling the dial is already centered, so it is left
+  // alone (no fighting the user's scroll).
+  useLayoutEffect(() => {
+    if (lastSyncedId.current === selectedId) return;
+    const isFirst = lastSyncedId.current === null;
+    lastSyncedId.current = selectedId;
+    if (!isFirst && centeredRef.current === selectedIndex) return;
+    centeredRef.current = selectedIndex;
+    setCenteredIndex(selectedIndex);
+    scrollToIndex(
+      selectedIndex,
+      isFirst ||
+        Math.abs(selectedIndex - safeCentered) > 10 ||
+        reducedMotion()
+        ? "auto"
+        : "smooth",
+    );
+    // safeCentered is read for the jump distance only; re-running on its
+    // change would re-center mid-scroll.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId, selectedIndex]);
+
+  // A vertical mouse wheel over the dial turns it, like a picker wheel.
+  useEffect(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      e.preventDefault();
+      el.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 16 : 1);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+
+  if (!centered) return null;
+
+  const goTo = (index: number) => {
+    const clamped = Math.min(Math.max(index, 0), chrono.length - 1);
+    const item = chrono[clamped];
+    if (!item) return;
+    centeredRef.current = clamped;
+    setCenteredIndex(clamped);
+    scrollToIndex(
+      clamped,
+      Math.abs(clamped - safeCentered) > 10 || reducedMotion()
+        ? "auto"
+        : "smooth",
+    );
+    if (item.id !== selectedId) onSelect(item.id);
+  };
+
+  const handleScroll = () => {
+    const el = trackRef.current;
+    if (!el) return;
+    const idx = Math.min(
+      Math.max(Math.round(el.scrollLeft / DIAL_ITEM_W), 0),
+      chrono.length - 1,
+    );
+    if (idx !== centeredRef.current) {
+      centeredRef.current = idx;
+      setCenteredIndex(idx);
+    }
+    // Select the centered report once scrolling settles, so flicking back
+    // through many days does not load every report it passes.
+    if (commitTimer.current != null) window.clearTimeout(commitTimer.current);
+    commitTimer.current = window.setTimeout(() => {
+      const item = chronoRef.current[centeredRef.current];
+      if (item && item.id !== selectedIdRef.current) {
+        onSelectRef.current(item.id);
+      }
+    }, 240);
+  };
+
+  const renderStart = Math.max(0, safeCentered - DIAL_RENDER_RADIUS);
+  const renderEnd = Math.min(chrono.length, safeCentered + DIAL_RENDER_RADIUS + 1);
+  const visible = chrono.slice(renderStart, renderEnd);
+  const centeredParts = dayParts(centered.windowEnd);
+  const isLatestCentered = safeCentered === chrono.length - 1;
+
+  return (
+    <nav
+      aria-label="Report history"
+      className="mt-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-3 shadow-[0_6px_20px_rgba(30,43,67,0.06)]"
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-sm font-semibold text-[var(--text)]">
+            Report History / 歷史報告
+          </p>
+          <p className="mt-0.5 text-xs text-[var(--dim)]">
+            Scroll the dial to go back / 捲動轉盤回顧過去
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => goTo(chrono.length - 1)}
+          disabled={isLatestCentered}
+          aria-label="Go to latest report"
+          className="min-h-9 shrink-0 rounded-full bg-[var(--accent)] px-3.5 py-1.5 text-sm font-semibold text-[var(--on-accent)] disabled:bg-[var(--border)] disabled:text-[var(--dim)]"
+        >
+          Latest / 最新
+        </button>
+      </div>
+
+      <div className="mt-1 text-center" aria-live="polite">
+        <p className="text-lg leading-tight font-bold text-[var(--text)]">
+          {centeredParts.month} {centeredParts.day}, {centeredParts.year}
+        </p>
+        <p className="mt-0.5 text-xs text-[var(--dim)]">
+          {centered.windowStart} → {centered.windowEnd} · Generated{" "}
+          {centered.generatedLabel}
+        </p>
+      </div>
+
+      <div className="relative mt-1">
+        {/* Center window the dial turns through */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0.5 left-1/2 w-[76px] -translate-x-1/2 rounded-2xl border border-[var(--accent)] bg-[var(--wash-pink)] opacity-60"
+        />
+        <div
+          ref={trackRef}
+          onScroll={handleScroll}
+          aria-label="Report dates, scroll to browse"
+          className="relative z-10 flex snap-x snap-mandatory overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          style={{ paddingInline: `calc(50% - ${DIAL_ITEM_W / 2}px)` }}
+        >
+          <div
+            aria-hidden="true"
+            className="shrink-0"
+            style={{ width: renderStart * DIAL_ITEM_W }}
+          />
+          {visible.map((s, i) => {
+            const index = renderStart + i;
+            const dist = Math.abs(index - safeCentered);
+            const parts = dayParts(s.windowEnd);
+            const isCenter = dist === 0;
+            return (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => goTo(index)}
+                aria-pressed={s.id === selectedId}
+                aria-label={`Report ${parts.month} ${parts.day}, ${parts.year}, data window ${s.windowStart} to ${s.windowEnd}`}
+                className="flex w-[84px] shrink-0 snap-center flex-col items-center px-1 py-2 transition-[opacity,transform] duration-150"
+                style={{
+                  opacity: isCenter ? 1 : dist === 1 ? 0.75 : dist === 2 ? 0.5 : 0.32,
+                  transform: `scale(${isCenter ? 1 : dist === 1 ? 0.94 : 0.88})`,
+                }}
+              >
+                <span
+                  className={`text-base leading-tight whitespace-nowrap ${
+                    isCenter
+                      ? "font-bold text-[var(--accent)]"
+                      : "font-semibold text-[var(--text)]"
+                  }`}
+                >
+                  {parts.month} {parts.day}
+                </span>
+                <span className="text-[11px] leading-tight text-[var(--dim)]">
+                  {parts.year}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={`mt-1.5 w-px ${
+                    isCenter ? "h-3.5 bg-[var(--accent)]" : "h-2 bg-[var(--dim)]"
+                  }`}
+                />
+                <span className="h-4 text-[10px] leading-4 font-semibold text-[var(--accent)]">
+                  {index === chrono.length - 1 ? "Latest" : ""}
+                </span>
+              </button>
+            );
+          })}
+          <div
+            aria-hidden="true"
+            className="shrink-0"
+            style={{ width: (chrono.length - renderEnd) * DIAL_ITEM_W }}
+          />
+        </div>
+        {/* Edge fades, so dates roll off the dial instead of ending abruptly */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-0 z-20 w-10 bg-[linear-gradient(90deg,var(--surface),transparent)]"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 z-20 w-10 bg-[linear-gradient(270deg,var(--surface),transparent)]"
+        />
+      </div>
+
+      <div className="mt-1 flex items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={() => goTo(safeCentered - 1)}
+          disabled={safeCentered === 0}
+          aria-label="Older report"
+          className="min-h-9 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 py-1.5 text-sm font-medium text-[var(--text)] disabled:opacity-40"
+        >
+          ‹ Older / 較舊
+        </button>
+        <span className="text-xs text-[var(--dim)] [font-variant-numeric:tabular-nums]">
+          {safeCentered + 1} / {chrono.length}
+        </span>
+        <button
+          type="button"
+          onClick={() => goTo(safeCentered + 1)}
+          disabled={isLatestCentered}
+          aria-label="Newer report"
+          className="min-h-9 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 py-1.5 text-sm font-medium text-[var(--text)] disabled:opacity-40"
+        >
+          Newer / 較新 ›
+        </button>
+      </div>
+    </nav>
+  );
+}
+
 function ReportView({
   snapshot,
   snapshots,
@@ -1887,30 +2185,14 @@ function ReportView({
         </div>
       </header>
 
-      {/* Snapshot history */}
+      {/* Snapshot history — a fixed-height dial, so daily snapshots
+          accumulate without the list growing down the page */}
       {snapshots.length > 1 ? (
-        <nav aria-label="Report history" className="mt-4">
-          <p className="mb-2 text-sm font-semibold text-[var(--text)]">
-            Report History / 歷史報告
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {snapshots.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => onSelect(s.id)}
-                aria-pressed={s.id === selectedId}
-                className={`min-h-9 rounded-full border px-3 py-1.5 text-sm ${
-                  s.id === selectedId
-                    ? "border-[var(--accent)] bg-[var(--accent)] font-semibold text-white"
-                    : "border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"
-                }`}
-              >
-                {s.windowStart} → {s.windowEnd}
-              </button>
-            ))}
-          </div>
-        </nav>
+        <HistoryDial
+          snapshots={snapshots}
+          selectedId={selectedId}
+          onSelect={onSelect}
+        />
       ) : null}
 
       {/* Tab bar — sticky so the detail sections stay one tap away */}
@@ -1929,7 +2211,7 @@ function ReportView({
               onClick={() => setTab(t.id)}
               className={`min-h-11 flex-1 rounded-full px-1 py-1.5 text-center leading-tight ${
                 tab === t.id
-                  ? "bg-[var(--accent)] font-semibold text-white"
+                  ? "bg-[var(--accent)] font-semibold text-[var(--on-accent)]"
                   : "text-[var(--dim)]"
               }`}
             >

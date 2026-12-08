@@ -59,8 +59,9 @@ score.
    Alternatively skip seeding and call `addSnapshot` with the payload.
 5. **Verify**: open the app. It should open on their latest report with
    the comparison table, score bands, notes, seven trend charts,
-   recommendation cards, and disclaimer, and list the snapshot in the
-   history strip.
+   recommendation cards, and disclaimer, and show the snapshot on the
+   history dial (a fixed-height scrollable dial, so daily snapshots
+   accumulate without the history list growing down the page).
 
 ## Optional payload fields: stressDays and resilience
 
