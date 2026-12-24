@@ -94,3 +94,15 @@ their Muse pulls new data (step 3), generates the report, converts it to
 the payload shape, and calls `addSnapshot`. A snapshot with the same data
 window is replaced; a new window adds a new history entry. No rebuild is
 needed for refreshes.
+
+## Access control
+
+Every server action is owner-only by default: even if the Space is
+shared with collaborators, they cannot list, read, add, or replace
+snapshots. The one configurable exception is `importSnapshotFromFile`
+(import a snapshot JSON from `~/workspace/oura-report/` instead of
+passing the payload as action arguments): an owner may allowlist
+specific collaborators' verified Muse IDs in
+`SNAPSHOT_IMPORT_COLLABORATOR_MUSE_IDS` in `server/src/actions.ts` to
+run import. It ships empty, returns only window metadata, and the read
+actions stay owner-only either way.
